@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pool Arena — Telegram Mini App</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <header id="top-bar">
+            <div class="brand">🎱 POOL ARENA</div>
+            <div class="coin-pill">
+                <span>🪙</span>
+                <span id="coin-balance">99,999</span>
+            </div>
+        </header>
+
+        <!-- TAB 1: HOME -->
+        <section id="tab-home" class="tab-view active">
+            <div class="hero-card">
+                <div class="hero-greet">Hi, <span id="home-username">Player</span></div>
+                <div class="hero-balance">🪙 <span id="home-coins">99,999</span></div>
+                <div class="hero-usd">≈ $<span id="home-usd">10.00</span> USDT</div>
+                <div class="hero-actions">
+                    <button id="home-withdraw-btn" class="hero-btn primary">Withdraw</button>
+                    <button id="home-invite-btn" class="hero-btn secondary">Invite Friends</button>
+                </div>
+            </div>
+
+            <div class="panel-card">
+                <div class="panel-header">
+                    <span>Daily Check-in</span>
+                    <span id="checkin-status" class="muted-tag">Ready</span>
+                </div>
+                <div class="checkin-grid" id="checkin-grid">
+                    <div class="day-box" data-day="1"><span>Day 1</span><b>5</b></div>
+                    <div class="day-box" data-day="2"><span>Day 2</span><b>10</b></div>
+                    <div class="day-box" data-day="3"><span>Day 3</span><b>15</b></div>
+                    <div class="day-box" data-day="4"><span>Day 4</span><b>15</b></div>
+                    <div class="day-box" data-day="5"><span>Day 5</span><b>20</b></div>
+                    <div class="day-box" data-day="6"><span>Day 6</span><b>25</b></div>
+                    <div class="day-box" data-day="7"><span>Day 7</span><b>45</b></div>
+                </div>
+                <button id="claim-checkin-btn" class="primary-btn">Claim Daily</button>
+            </div>
+
+            <div class="panel-card">
+                <div class="panel-header">
+                    <span>🎱 Cue Shop</span>
+                    <span class="muted-tag">Upgrade AIM</span>
+                </div>
+                <div id="cue-shop-list" class="cue-list"></div>
+            </div>
+
+            <div class="panel-card">
+                <div class="panel-header">
+                    <span>🏆 Top 10 Leaderboard</span>
+                    <span class="muted-tag">Weekly</span>
+                </div>
+                <div id="leaderboard-list" class="cue-list"></div>
+            </div>
+        </section>
+
+        <!-- TAB 2: TASK (6 Gold Ad Cards x 5 Ads = 30 Ads) -->
+        <section id="tab-task" class="tab-view">
+            <div class="panel-card gold-header-card">
+                <div class="panel-header">
+                    <span>🎬 Today's Ads</span>
+                    <span id="ad-count-label" class="gold-tag">0/30</span>
+                </div>
+                <div class="ad-progress-track">
+                    <div id="ad-progress-fill" style="width: 0%"></div>
+                </div>
+            </div>
+            <div id="ad-cards-grid" class="ad-cards-grid"></div>
+        </section>
+
+        <!-- TAB 3: GAME -->
+        <section id="tab-game" class="tab-view">
+            <div id="game-lobby" class="lobby-box">
+                <div class="logo">🎱 PVP ARENA</div>
+                <div class="stake-select-row">
+                    <span>Stake:</span>
+                    <select id="stake-select">
+                        <option value="100">100 🪙 (Win +100)</option>
+                        <option value="500">500 🪙 (Win +500)</option>
+                        <option value="1000">1,000 🪙 (Win +1,000)</option>
+                    </select>
+                </div>
+                <div id="lobby-status" class="status-box hidden">
+                    <div class="spinner"></div>
+                    <p id="status-text">Finding opponent...</p>
+                </div>
+                <button id="play-btn" class="primary-btn">PLAY NOW</button>
+                <button id="cancel-btn" class="secondary-btn hidden">CANCEL</button>
+            </div>
+
+            <div id="game-arena" class="hidden">
+                <div id="hud">
+                    <button id="exit-game-btn" title="Exit Match">✕</button>
+                    <div class="player-card" id="p1-card">
+                        <div class="avatar">🎱</div>
+                        <div class="player-info">
+                            <div class="player-name" id="p1-name">You</div>
+                            <div class="ball-group" id="p1-group">Open Table</div>
+                        </div>
+                    </div>
+                    <div class="vs-badge">
+                        <div id="turn-indicator">WAIT</div>
+                    </div>
+                    <div class="player-card right" id="p2-card">
+                        <div class="player-info">
+                            <div class="player-name" id="p2-name">Opponent</div>
+                            <div class="ball-group" id="p2-group">Open Table</div>
+                        </div>
+                        <div class="avatar">😎</div>
+                    </div>
+                </div>
+
+                <main id="table-container">
+                    <div id="pocketed-tray">
+                        <span class="pocketed-label">IN</span>
+                        <div id="pocketed-list"></div>
+                    </div>
+                    <canvas id="pool-canvas"></canvas>
+                    <div id="ball-in-hand-banner" class="hidden">🎯 BALL IN HAND</div>
+                    <div id="chat-bubble" class="hidden"></div>
+                    <div id="toast" class="hidden"></div>
+                </main>
+
+                <div id="chat-bar">
+                    <input type="text" id="chat-input" maxlength="30" placeholder="Chat (max 30 chars)...">
+                    <button id="chat-send-btn">Send</button>
+                </div>
+
+                <footer id="controls">
+                    <div class="power-wrapper">
+                        <div id="spin-control" title="Cue Spin (Double-tap reset)">
+                            <div id="spin-dot"></div>
+                        </div>
+                        <span class="power-label">POWER</span>
+                        <input type="range" id="power-slider" min="5" max="100" value="60" disabled>
+                        <button id="shoot-btn" disabled>SHOOT</button>
+                    </div>
+                </footer>
+            </div>
+        </section>
+
+        <!-- TAB 4: INVITE -->
+        <section id="tab-invite" class="tab-view">
+            <div class="hero-card">
+                <div class="hero-greet">Invite Friends</div>
+                <div class="hero-balance">+100 🪙</div>
+                <div class="hero-usd">Per friend who joins</div>
+            </div>
+            <div class="invite-box">
+                <input type="text" id="ref-link" readonly value="https://t.me/PoolArenaBot?start=ref_user">
+                <button id="copy-ref-btn" class="primary-btn">COPY LINK</button>
+            </div>
+        </section>
+
+        <!-- TAB 5: PROFILE -->
+        <section id="tab-profile" class="tab-view">
+            <div class="hero-card">
+                <div class="hero-greet" id="profile-name">PLAYER</div>
+                <div class="hero-balance">🪙 <span id="profile-coins">99,999</span></div>
+                <div class="hero-usd">Wins: <span id="stat-wins">0</span> • Losses: <span id="stat-losses">0</span></div>
+            </div>
+
+            <div class="section-title">WITHDRAW CRYPTO (MIN 5,000 🪙)</div>
+            <div class="withdraw-box">
+                <select id="withdraw-network">
+                    <option value="TON">TON (The Open Network)</option>
+                    <option value="USDT_TRC20">USDT (TRC20 / TON)</option>
+                </select>
+                <input type="text" id="withdraw-address" placeholder="Wallet Address (UQ... / T...)">
+                <input type="number" id="withdraw-amount" placeholder="Amount (min 5000)" min="5000">
+                <button id="withdraw-btn" class="primary-btn">WITHDRAW</button>
+            </div>
+        </section>
+
+        <nav id="bottom-nav">
+            <button class="nav-btn active" data-tab="home">🏠<span>Home</span></button>
+            <button class="nav-btn" data-tab="task">🎬<span>Task</span></button>
+            <button class="nav-btn" data-tab="game">🎱<span>Game</span></button>
+            <button class="nav-btn" data-tab="invite">👥<span>Invite</span></button>
+            <button class="nav-btn" data-tab="profile">👤<span>Profile</span></button>
+        </nav>
+
+        <div id="gameover-overlay" class="overlay hidden">
+            <div class="modal">
+                <div id="gameover-icon" class="logo">🏆</div>
+                <h2 id="gameover-title">You Win!</h2>
+                <p id="gameover-reason" class="subtitle"></p>
+                <button id="rematch-btn" class="primary-btn">BACK TO LOBBY</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="bot.js"></script>
+    <script src="game.js"></script>
+</body>
+</html>

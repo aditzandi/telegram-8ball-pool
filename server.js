@@ -1,0 +1,273 @@
+const express = require('express');
+const http = require('http');
+const WebSocket = require('ws');
+const path = require('path');
+const db = require('./db');
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocket.Server({ server });
+
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+const BOT_TOKEN = process.env.BOT_TOKEN || '';
+
+function authUser(req) {
+    const initData = req.headers['x-telegram-init-data'] || req.body?.initData;
+    if (BOT_TOKEN) {
+        const tgUser = db.verifyTelegramInitData(initData, BOT_TOKEN);
+        if (!tgUser) return null;
+        const name = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Player';
+        return db.getOrCreateUser(tgUser.id, name);
+    }
+    // Local dev fallback when BOT_TOKEN is not set
+    const devId = req.body?.userId || req.query?.userId || 'local_dev';
+    const devName = req.body?.name || req.query?.name || 'Player';
+    return db.getOrCreateUser(devId, devName);
+}
+
+app.post('/api/auth', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized Telegram initData' });
+    res.json({ user });
+});
+
+app.get('/api/leaderboard', (req, res) => {
+    res.json({ leaderboard: db.getLeaderboard(10) });
+});
+
+app.post('/api/checkin', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const today = new Date().toDateString();
+    if (user.lastCheckinDate === today) return res.status(400).json({ error: 'Already claimed today' });
+    const rewards = [5, 10, 15, 15, 20, 25, 45];
+    const reward = rewards[user.checkinDay % 7];
+    user.coins += reward;
+    user.checkinDay = (user.checkinDay % 7) + 1;
+    user.lastCheckinDate = today;
+    db.saveDB();
+    res.json({ user, reward });
+});
+
+app.post('/api/ad-reward', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const today = new Date().toDateString();
+    if (user.lastAdDate !== today) {
+        user.adsToday = 0;
+        user.lastAdDate = today;
+    }
+    if (user.adsToday >= 30) return res.status(400).json({ error: 'Daily ad limit (30/30) reached' });
+    user.adsToday += 1;
+    const bonus = user.adsToday === 30 ? 50 : 0;
+    user.coins += 5 + bonus;
+    db.saveDB();
+    res.json({ user, bonus });
+});
+
+const CUE_PRICES = { classic: 0, carbon: 300, emerald: 800, legend: 2000 };
+app.post('/api/buy-cue', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const { cueId } = req.body;
+    if (!(cueId in CUE_PRICES)) return res.status(400).json({ error: 'Invalid cue' });
+    if (user.ownedCues.includes(cueId)) {
+        user.equippedCue = cueId;
+        db.saveDB();
+        return res.json({ user });
+    }
+    const price = CUE_PRICES[cueId];
+    if (user.coins < price) return res.status(400).json({ error: 'Insufficient coins' });
+    user.coins -= price;
+    user.ownedCues.push(cueId);
+    user.equippedCue = cueId;
+    db.saveDB();
+    res.json({ user });
+});
+
+app.post('/api/withdraw', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const { network, address, amount } = req.body;
+    const amt = Number(amount);
+    if (!address || amt < 5000 || amt > user.coins) {
+        return res.status(400).json({ error: 'Invalid withdraw request' });
+    }
+    user.coins -= amt;
+    db.store.withdrawals.push({
+        userId: user.id,
+        network,
+        address,
+        amount: amt,
+        usd: +(amt * 0.0001).toFixed(2),
+        createdAt: new Date().toISOString(),
+        status: 'pending',
+    });
+    db.saveDB();
+    res.json({ user });
+});
+
+app.post('/api/match-result', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const { won, stake, prize } = req.body;
+    if (won) {
+        user.coins += Number(prize) || 0;
+        user.wins += 1;
+    } else {
+        user.losses += 1;
+    }
+    db.saveDB();
+    res.json({ user });
+});
+
+// Matchmaking queues grouped by stake amount (e.g. 100, 500, 1000)
+const waitingQueues = new Map();
+const rooms = new Map();
+let roomCounter = 1;
+
+const BOT_FALLBACK_MS = 6000;
+
+function createRoom(p1, p2, stake) {
+    const roomId = `room_${roomCounter++}`;
+    const isBotMatch = p2 === null;
+    const pot = stake * 2;
+    const rake = 0;
+    const prize = pot;
+
+    const room = { id: roomId, players: [p1, p2], isBotMatch, stake, prize, rake };
+    rooms.set(roomId, room);
+
+    p1.roomId = roomId;
+    p1.playerIndex = 0;
+
+    p1.ws.send(JSON.stringify({
+        type: 'match_found',
+        roomId,
+        playerIndex: 0,
+        yourTurn: true,
+        isBotMatch,
+        stake,
+        prize,
+        opponent: isBotMatch
+            ? { id: 'pro_bot', name: 'Pro Bot (GM)', isBot: true }
+            : { id: p2.info.id, name: p2.info.name, isBot: false }
+    }));
+
+    if (p2) {
+        p2.roomId = roomId;
+        p2.playerIndex = 1;
+        p2.ws.send(JSON.stringify({
+            type: 'match_found',
+            roomId,
+            playerIndex: 1,
+            yourTurn: false,
+            isBotMatch: false,
+            stake,
+            prize,
+            opponent: { id: p1.info.id, name: p1.info.name, isBot: false }
+        }));
+    }
+}
+
+wss.on('connection', (ws) => {
+    const client = {
+        ws,
+        info: { id: `anon_${Math.random().toString(36).slice(2, 8)}`, name: 'Player' },
+        roomId: null,
+        playerIndex: 0,
+        stake: 100,
+    };
+
+    ws.on('message', (raw) => {
+        let msg;
+        try {
+            msg = JSON.parse(raw);
+        } catch {
+            return;
+        }
+
+        if (msg.type === 'find_match') {
+            if (msg.player) {
+                client.info = {
+                    id: msg.player.id || client.info.id,
+                    name: msg.player.name || 'Player',
+                };
+            }
+            const stake = Number(msg.stake) || 100;
+            client.stake = stake;
+
+            if (!waitingQueues.has(stake)) waitingQueues.set(stake, []);
+            const queue = waitingQueues.get(stake);
+
+            const oppIdx = queue.findIndex((c) => c.ws.readyState === WebSocket.OPEN && c !== client);
+            if (oppIdx !== -1) {
+                const opponent = queue.splice(oppIdx, 1)[0];
+                if (opponent.botTimer) {
+                    clearTimeout(opponent.botTimer);
+                    opponent.botTimer = null;
+                }
+                // Randomize who breaks first (50/50)
+                if (Math.random() < 0.5) {
+                    createRoom(opponent, client, stake);
+                } else {
+                    createRoom(client, opponent, stake);
+                }
+            } else {
+                queue.push(client);
+                ws.send(JSON.stringify({ type: 'searching', stake }));
+                client.botTimer = setTimeout(() => {
+                    const idx = queue.indexOf(client);
+                    if (idx !== -1) {
+                        queue.splice(idx, 1);
+                        if (client.ws.readyState === WebSocket.OPEN) {
+                            createRoom(client, null, stake);
+                        }
+                    }
+                }, BOT_FALLBACK_MS);
+            }
+        } else if (msg.type === 'cancel_search') {
+            if (client.botTimer) {
+                clearTimeout(client.botTimer);
+                client.botTimer = null;
+            }
+            const queue = waitingQueues.get(client.stake);
+            if (queue) {
+                const idx = queue.indexOf(client);
+                if (idx !== -1) queue.splice(idx, 1);
+            }
+        } else if (['shot', 'ball_in_hand', 'emote'].includes(msg.type)) {
+            const room = rooms.get(client.roomId);
+            if (!room) return;
+            const other = room.players[1 - client.playerIndex];
+            if (other && other.ws.readyState === WebSocket.OPEN) {
+                other.ws.send(JSON.stringify({ ...msg, fromPlayer: client.playerIndex }));
+            }
+        }
+    });
+
+    ws.on('close', () => {
+        const queue = waitingQueues.get(client.stake);
+        if (queue) {
+            const idx = queue.indexOf(client);
+            if (idx !== -1) queue.splice(idx, 1);
+        }
+        if (client.roomId) {
+            const room = rooms.get(client.roomId);
+            if (room) {
+                const other = room.players[1 - client.playerIndex];
+                if (other && other.ws.readyState === WebSocket.OPEN) {
+                    other.ws.send(JSON.stringify({ type: 'opponent_disconnected' }));
+                }
+                rooms.delete(client.roomId);
+            }
+        }
+    });
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+    console.log(`8-Ball Pool PvP Telegram Mini App running on http://localhost:${PORT}`);
+});
