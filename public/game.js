@@ -198,7 +198,7 @@
                     coins += 5 + bonus;
                     syncEconomyUI();
                     haptic('success');
-                    if (bonus > 0) alert('30/30 Ads Completed! +5 🪙 +50 🪙 Bonus!');
+                    if (bonus > 0) showToast('30/30 Ads Completed! +5 CR +50 CR Bonus!');
                 }, 1000);
             });
             grid.appendChild(card);
@@ -252,9 +252,9 @@
                     localStorage.setItem('pool_equipped_cue', equippedCueId);
                     haptic('success');
                     syncEconomyUI();
-                    alert(`Berhasil membeli ${cue.name}!`);
+                    showToast(`Purchased ${cue.name}!`);
                 } else {
-                    alert(`Coin tidak cukup! Butuh ${cue.price} 🪙.`);
+                    showToast(`Not enough CR! Need ${cue.price} CR.`);
                 }
             });
             list.appendChild(item);
@@ -267,7 +267,7 @@
     // Free Lucky Spin (1 Win = 1 Free Spin, prizes: 0, 10, 25, 50, 100 CR)
     let wheelAngle = 0;
     document.getElementById('lucky-spin-btn')?.addEventListener('click', (e) => {
-        if (spinTickets <= 0) return alert('Win a match to earn a Free Spin!');
+        if (spinTickets <= 0) return showToast('Win a match to earn a Free Spin!');
         const btn = e.currentTarget;
         const resultEl = document.getElementById('spin-result');
         const wheel = document.getElementById('spin-wheel');
@@ -337,10 +337,38 @@
         const input = document.getElementById('ref-link');
         input.select();
         navigator.clipboard?.writeText(input.value);
-        alert('Link referral disalin!');
+        showToast('Referral link copied!');
     });
 
+    // Sync user state from server database (db.json)
+    async function syncFromServer() {
+        try {
+            const res = await fetch('/api/auth', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-telegram-init-data': tg?.initData || '',
+                },
+                body: JSON.stringify({
+                    userId: tgUser?.id || 'local_dev',
+                    name: localPlayerName,
+                }),
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.user && !isDevMode) {
+                coins = data.user.coins ?? coins;
+                wins = data.user.wins ?? wins;
+                losses = data.user.losses ?? losses;
+                if (Array.isArray(data.user.ownedCues)) ownedCues = data.user.ownedCues;
+                if (data.user.equippedCue) equippedCueId = data.user.equippedCue;
+                syncEconomyUI();
+            }
+        } catch {}
+    }
+
     syncEconomyUI();
+    syncFromServer();
 
     const p1Card = document.getElementById('p1-card');
     const p2Card = document.getElementById('p2-card');
@@ -703,7 +731,7 @@
     function startMatchmaking() {
         const stake = Number(stakeSelect.value) || 25;
         if (coins < stake) {
-            alert(`Not enough CR! Need ${stake} CR. Watch ads in Task to earn coins.`);
+            showToast(`Not enough CR! Need ${stake} CR.`);
             switchTab('task');
             return;
         }
