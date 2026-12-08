@@ -191,14 +191,21 @@
                 const btn = e.currentTarget;
                 btn.disabled = true;
                 btn.textContent = 'Watching...';
-                setTimeout(() => {
-                    adsToday += 1;
-                    localStorage.setItem('pool_ads_today', String(adsToday));
-                    const bonus = adsToday === 30 ? 50 : 0;
-                    coins += 5 + bonus;
+                setTimeout(async () => {
+                    try {
+                        const data = await apiPost('/api/ad-reward');
+                        if (data.user) {
+                            coins = data.user.coins;
+                            adsToday = data.user.adsToday;
+                            localStorage.setItem('pool_ads_today', String(adsToday));
+                            syncEconomyUI();
+                            haptic('success');
+                            if (data.bonus > 0) showToast(`30/30 Ads Completed! +5 CR +${data.bonus} CR Bonus!`);
+                            else showToast('+5 CR added!');
+                            return;
+                        }
+                    } catch {}
                     syncEconomyUI();
-                    haptic('success');
-                    if (bonus > 0) showToast('30/30 Ads Completed! +5 CR +50 CR Bonus!');
                 }, 1000);
             });
             grid.appendChild(card);
@@ -239,23 +246,23 @@
                     ${equipped ? 'Equipped ✓' : owned ? 'Equip' : `${cue.price} 🪙`}
                 </button>
             `;
-            item.querySelector('button').addEventListener('click', () => {
-                if (owned) {
-                    equippedCueId = cue.id;
-                    localStorage.setItem('pool_equipped_cue', equippedCueId);
-                    syncEconomyUI();
-                } else if (coins >= cue.price) {
-                    coins -= cue.price;
-                    ownedCues.push(cue.id);
-                    equippedCueId = cue.id;
-                    localStorage.setItem('pool_owned_cues', JSON.stringify(ownedCues));
-                    localStorage.setItem('pool_equipped_cue', equippedCueId);
-                    haptic('success');
-                    syncEconomyUI();
-                    showToast(`Purchased ${cue.name}!`);
-                } else {
-                    showToast(`Not enough CR! Need ${cue.price} CR.`);
+            item.querySelector('button').addEventListener('click', async () => {
+                if (!owned && coins < cue.price) {
+                    return showToast(`Not enough CR! Need ${cue.price} CR.`);
                 }
+                try {
+                    const data = await apiPost('/api/buy-cue', { cueId: cue.id });
+                    if (data.user) {
+                        coins = data.user.coins;
+                        ownedCues = data.user.ownedCues;
+                        equippedCueId = data.user.equippedCue;
+                        localStorage.setItem('pool_owned_cues', JSON.stringify(ownedCues));
+                        localStorage.setItem('pool_equipped_cue', equippedCueId);
+                        haptic('success');
+                        syncEconomyUI();
+                        showToast(owned ? `Equipped ${cue.name}!` : `Purchased ${cue.name}!`);
+                    }
+                } catch {}
             });
             list.appendChild(item);
         }
@@ -298,17 +305,22 @@
             haptic(prize >= 50 ? 'success' : 'light');
         }, 3300);
     });
-    document.getElementById('claim-checkin-btn')?.addEventListener('click', () => {
-        const today = new Date().toDateString();
-        if (lastCheckinDate === today) return;
-        const reward = CHECKIN_REWARDS[checkinDay % 7];
-        coins += reward;
-        checkinDay = (checkinDay % 7) + 1;
-        lastCheckinDate = today;
-        localStorage.setItem('pool_checkin_day', String(checkinDay));
-        localStorage.setItem('pool_checkin_date', lastCheckinDate);
-        haptic('success');
-        syncEconomyUI();
+    document.getElementById('claim-checkin-btn')?.addEventListener('click', async () => {
+        try {
+            const data = await apiPost('/api/checkin');
+            if (data.user) {
+                coins = data.user.coins;
+                checkinDay = data.user.checkinDay;
+                lastCheckinDate = data.user.lastCheckinDate;
+                localStorage.setItem('pool_checkin_day', String(checkinDay));
+                localStorage.setItem('pool_checkin_date', lastCheckinDate);
+                haptic('success');
+                syncEconomyUI();
+                showToast(`Daily Check-in: +${data.reward} CR!`);
+            } else if (data.error) {
+                showToast(data.error);
+            }
+        } catch {}
     });
 
     function switchTab(tabName) {
@@ -340,26 +352,33 @@
         showToast('Referral link copied!');
     });
 
+    async function apiPost(endpoint, payload = {}) {
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-telegram-init-data': tg?.initData || '',
+            },
+            body: JSON.stringify({
+                userId: tgUser?.id || 'local_dev',
+                name: localPlayerName,
+                ...payload,
+            }),
+        });
+        return res.json();
+    }
+
     // Sync user state from server database (db.json)
     async function syncFromServer() {
         try {
-            const res = await fetch('/api/auth', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-telegram-init-data': tg?.initData || '',
-                },
-                body: JSON.stringify({
-                    userId: tgUser?.id || 'local_dev',
-                    name: localPlayerName,
-                }),
-            });
-            if (!res.ok) return;
-            const data = await res.json();
+            const data = await apiPost('/api/auth');
             if (data.user && !isDevMode) {
                 coins = data.user.coins ?? coins;
                 wins = data.user.wins ?? wins;
                 losses = data.user.losses ?? losses;
+                adsToday = data.user.adsToday ?? adsToday;
+                checkinDay = data.user.checkinDay ?? checkinDay;
+                lastCheckinDate = data.user.lastCheckinDate ?? lastCheckinDate;
                 if (Array.isArray(data.user.ownedCues)) ownedCues = data.user.ownedCues;
                 if (data.user.equippedCue) equippedCueId = data.user.equippedCue;
                 syncEconomyUI();
