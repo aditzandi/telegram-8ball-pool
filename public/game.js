@@ -85,17 +85,24 @@
     const bottomNav = document.getElementById('bottom-nav');
     const gameLobby = document.getElementById('game-lobby');
     const gameArena = document.getElementById('game-arena');
-    const stakeSelect = document.getElementById('stake-select');
+    let selectedStake = 25;
+    document.querySelectorAll('.stake-opt').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.stake-opt').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            selectedStake = Number(btn.dataset.stake) || 25;
+        });
+    });
     const navBtns = document.querySelectorAll('.nav-btn');
     const tabViews = document.querySelectorAll('.tab-view');
 
     const isDevMode = new URLSearchParams(location.search).has('dev');
-    let coins = isDevMode ? 99999 : Number(localStorage.getItem('pool_coins') ?? 0);
-    let wins = Number(localStorage.getItem('pool_wins') ?? 0);
-    let losses = Number(localStorage.getItem('pool_losses') ?? 0);
-    let spinTickets = Number(localStorage.getItem('pool_spin_tickets') ?? 1);
-    let currentStake = 100;
-    let currentPrize = 185;
+    let coins = isDevMode ? 99999 : 0;
+    let wins = 0;
+    let losses = 0;
+    let spinTickets = 0;
+    let currentStake = 25;
+    let currentPrize = 50;
 
     // 7-Day Check-in & Cue Shop State
     const CHECKIN_REWARDS = [5, 10, 15, 15, 20, 25, 45];
@@ -121,6 +128,13 @@
         document.getElementById('coin-balance').textContent = coins.toLocaleString();
         document.getElementById('home-coins').textContent = coins.toLocaleString();
         document.getElementById('home-username').textContent = localPlayerName;
+        const usdEl = document.getElementById('home-usd');
+        if (usdEl) usdEl.textContent = (coins * 0.0001).toFixed(2);
+        const avatarEl = document.getElementById('home-avatar');
+        if (avatarEl && tgUser?.photo_url) {
+            avatarEl.src = tgUser.photo_url;
+            avatarEl.classList.remove('hidden');
+        }
         document.getElementById('profile-coins').textContent = coins.toLocaleString();
         document.getElementById('profile-name').textContent = localPlayerName.toUpperCase();
         document.getElementById('stat-wins').textContent = wins;
@@ -163,7 +177,49 @@
         } catch {}
     }
 
+    async function showAdexiumAd(onDone) {
+        const modal = document.getElementById('ad-modal');
+        const img = document.getElementById('ad-modal-img');
+        const txt = document.getElementById('ad-modal-text');
+        const link = document.getElementById('ad-modal-link');
+        const closeBtn = document.getElementById('ad-modal-close');
+        if (!modal) { if (onDone) onDone(); return; }
+
+        img.classList.add('hidden');
+        txt.textContent = 'Loading sponsored ad...';
+        link.classList.add('hidden');
+        modal.classList.remove('hidden');
+
+        try {
+            const ad = await apiPost('/api/adexium-ad', {
+                telegramId: tgUser?.id || '123456789',
+                firstName: tgUser?.first_name || localPlayerName,
+                isPremium: Boolean(tgUser?.is_premium),
+            });
+            if (ad && ad.clickUrl) {
+                if (ad.image) {
+                    img.src = ad.image;
+                    img.classList.remove('hidden');
+                }
+                txt.textContent = ad.text || 'Sponsored message';
+                link.href = ad.clickUrl;
+                link.textContent = ad.buttonText || 'OPEN';
+                link.classList.remove('hidden');
+            } else {
+                txt.textContent = 'Sponsored break — tap Continue to claim!';
+            }
+        } catch {
+            txt.textContent = 'Sponsored break — tap Continue to claim!';
+        }
+
+        closeBtn.onclick = () => {
+            modal.classList.add('hidden');
+            if (onDone) onDone();
+        };
+    }
+
     let adsToday = Number(localStorage.getItem('pool_ads_today') ?? 0);
+    let adPacks = [0, 0, 0, 0, 0, 0];
     function renderAdsProgress() {
         const label = document.getElementById('ad-count-label');
         const fill = document.getElementById('ad-progress-fill');
@@ -173,7 +229,7 @@
         if (!grid) return;
         grid.innerHTML = '';
         for (let i = 0; i < 6; i++) {
-            const packDone = Math.max(0, Math.min(5, adsToday - i * 5));
+            const packDone = adPacks[i] || 0;
             const isFull = packDone >= 5;
             const card = document.createElement('div');
             card.className = 'ad-gold-card';
@@ -183,30 +239,34 @@
                     <span>${packDone}/5</span>
                 </div>
                 <button class="ad-gold-btn" ${isFull ? 'disabled' : ''}>
-                    ${isFull ? 'Completed ✓' : 'Watch (+5 🪙)'}
+                    ${isFull ? 'Completed ✓' : 'Watch (+5 CR)'}
                 </button>
             `;
             card.querySelector('button').addEventListener('click', (e) => {
                 if (adsToday >= 30 || isFull) return;
                 const btn = e.currentTarget;
                 btn.disabled = true;
-                btn.textContent = 'Watching...';
-                setTimeout(async () => {
+                btn.textContent = 'Loading...';
+                showAdexiumAd(async () => {
                     try {
-                        const data = await apiPost('/api/ad-reward');
+                        const data = await apiPost('/api/ad-reward', { packIndex: i });
                         if (data.user) {
                             coins = data.user.coins;
                             adsToday = data.user.adsToday;
-                            localStorage.setItem('pool_ads_today', String(adsToday));
+                            if (Array.isArray(data.user.adPacks)) adPacks = data.user.adPacks;
                             syncEconomyUI();
                             haptic('success');
                             if (data.bonus > 0) showToast(`30/30 Ads Completed! +5 CR +${data.bonus} CR Bonus!`);
                             else showToast('+5 CR added!');
                             return;
+                        } else if (data.error) {
+                            showToast(data.error);
                         }
-                    } catch {}
+                    } catch {
+                        showToast('Network error, try again.');
+                    }
                     syncEconomyUI();
-                }, 1000);
+                });
             });
             grid.appendChild(card);
         }
@@ -271,56 +331,56 @@
     document.getElementById('home-play-btn')?.addEventListener('click', () => switchTab('game'));
     document.getElementById('home-invite-btn')?.addEventListener('click', () => switchTab('invite'));
 
-    // Free Lucky Spin (1 Win = 1 Free Spin, prizes: 0, 10, 25, 50, 100 CR)
+    // Free Lucky Spin (server-authoritative /api/spin)
     let wheelAngle = 0;
-    document.getElementById('lucky-spin-btn')?.addEventListener('click', (e) => {
+    document.getElementById('lucky-spin-btn')?.addEventListener('click', async (e) => {
         if (spinTickets <= 0) return showToast('Win a match to earn a Free Spin!');
         const btn = e.currentTarget;
         const resultEl = document.getElementById('spin-result');
         const wheel = document.getElementById('spin-wheel');
         btn.disabled = true;
-        spinTickets -= 1;
-        syncEconomyUI();
         if (resultEl) resultEl.textContent = 'Spinning... 🎡';
 
-        const r = Math.random();
-        // Segments: 0 (36deg), 10 (108deg), 25 (180deg), 50 (252deg), 100 (324deg)
-        let segIdx = 0;
-        let prize = 0;
-        if (r < 0.35) { segIdx = 0; prize = 0; }
-        else if (r < 0.65) { segIdx = 1; prize = 10; }
-        else if (r < 0.85) { segIdx = 2; prize = 25; }
-        else if (r < 0.95) { segIdx = 3; prize = 50; }
-        else { segIdx = 4; prize = 100; }
-
-        const targetStop = 360 - (segIdx * 72 + 36);
-        const currentMod = wheelAngle % 360;
-        wheelAngle += 1440 + ((targetStop - currentMod + 360) % 360);
-        if (wheel) wheel.style.transform = `rotate(${wheelAngle}deg)`;
-
-        setTimeout(() => {
-            coins += prize;
-            syncEconomyUI();
-            if (resultEl) resultEl.textContent = prize === 0 ? '0 CR — Better luck next time!' : `🎉 You won +${prize} CR!`;
-            haptic(prize >= 50 ? 'success' : 'light');
-        }, 3300);
-    });
-    document.getElementById('claim-checkin-btn')?.addEventListener('click', async () => {
         try {
-            const data = await apiPost('/api/checkin');
-            if (data.user) {
-                coins = data.user.coins;
-                checkinDay = data.user.checkinDay;
-                lastCheckinDate = data.user.lastCheckinDate;
-                localStorage.setItem('pool_checkin_day', String(checkinDay));
-                localStorage.setItem('pool_checkin_date', lastCheckinDate);
-                haptic('success');
-                syncEconomyUI();
-                showToast(`Daily Check-in: +${data.reward} CR!`);
-            } else if (data.error) {
-                showToast(data.error);
+            const data = await apiPost('/api/spin');
+            if (!data.user) {
+                btn.disabled = spinTickets <= 0;
+                return showToast(data.error || 'Spin failed');
             }
-        } catch {}
+            const segIdx = data.segIdx ?? 0;
+            const prize = data.prize ?? 0;
+            const targetStop = 360 - (segIdx * 72 + 36);
+            const currentMod = wheelAngle % 360;
+            wheelAngle += 1440 + ((targetStop - currentMod + 360) % 360);
+            if (wheel) wheel.style.transform = `rotate(${wheelAngle}deg)`;
+
+            setTimeout(() => {
+                coins = data.user.coins;
+                spinTickets = data.user.spinTickets;
+                syncEconomyUI();
+                if (resultEl) resultEl.textContent = prize === 0 ? '0 CR — Better luck next time!' : `🎉 You won +${prize} CR!`;
+                haptic(prize >= 50 ? 'success' : 'light');
+            }, 3300);
+        } catch {
+            btn.disabled = spinTickets <= 0;
+        }
+    });
+    document.getElementById('claim-checkin-btn')?.addEventListener('click', () => {
+        showAdexiumAd(async () => {
+            try {
+                const data = await apiPost('/api/checkin');
+                if (data.user) {
+                    coins = data.user.coins;
+                    checkinDay = data.user.checkinDay;
+                    lastCheckinDate = data.user.lastCheckinDate;
+                    haptic('success');
+                    syncEconomyUI();
+                    showToast(`Daily Check-in: +${data.reward} CR!`);
+                } else if (data.error) {
+                    showToast(data.error);
+                }
+            } catch {}
+        });
     });
 
     function switchTab(tabName) {
@@ -376,7 +436,9 @@
                 coins = data.user.coins ?? coins;
                 wins = data.user.wins ?? wins;
                 losses = data.user.losses ?? losses;
+                spinTickets = data.user.spinTickets ?? spinTickets;
                 adsToday = data.user.adsToday ?? adsToday;
+                if (Array.isArray(data.user.adPacks)) adPacks = data.user.adPacks;
                 checkinDay = data.user.checkinDay ?? checkinDay;
                 lastCheckinDate = data.user.lastCheckinDate ?? lastCheckinDate;
                 if (Array.isArray(data.user.ownedCues)) ownedCues = data.user.ownedCues;
@@ -748,7 +810,7 @@
     }
 
     function startMatchmaking() {
-        const stake = Number(stakeSelect.value) || 25;
+        const stake = selectedStake || 25;
         if (coins < stake) {
             showToast(`Not enough CR! Need ${stake} CR.`);
             switchTab('task');
@@ -1230,14 +1292,15 @@
 
         const iWon = winnerIndex === myIndex;
         const winReward = isBotMatch ? 25 : currentPrize;
-        if (iWon) {
-            coins += winReward;
-            wins += 1;
-            if (!isBotMatch) spinTickets += 1;
-        } else {
-            losses += 1;
-        }
-        syncEconomyUI();
+        apiPost('/api/match-result', { won: iWon, isBotMatch, stake: currentStake }).then((data) => {
+            if (data && data.user) {
+                coins = data.user.coins;
+                wins = data.user.wins;
+                losses = data.user.losses;
+                spinTickets = data.user.spinTickets;
+                syncEconomyUI();
+            }
+        }).catch(() => {});
 
         document.getElementById('gameover-icon').textContent = iWon ? '🏆' : '💀';
         document.getElementById('gameover-title').textContent = iWon ? `You Win +${winReward} 🪙!` : 'You Lose!';

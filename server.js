@@ -9,7 +9,11 @@ const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    },
+}));
 
 const rateMap = new Map();
 app.use('/api', (req, res, next) => {
@@ -66,15 +70,47 @@ app.post('/api/checkin', (req, res) => {
     res.json({ user, reward });
 });
 
+app.post('/api/adexium-ad', async (req, res) => {
+    const { telegramId, firstName, isPremium } = req.body || {};
+    try {
+        const resp = await fetch('https://bid.tgads.live/bot-request', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                wid: 'b169dca3-8012-4912-9aee-72551c719c3f',
+                language: 'en',
+                isPremium: Boolean(isPremium),
+                firstName: String(firstName || 'Player').slice(0, 20),
+                telegramId: String(telegramId || '123456789'),
+            }),
+        });
+        const data = await resp.json();
+        res.json(data);
+    } catch {
+        res.json({ error: 'Ad unavailable' });
+    }
+});
+
 app.post('/api/ad-reward', (req, res) => {
     const user = authUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
     const today = new Date().toDateString();
     if (user.lastAdDate !== today) {
         user.adsToday = 0;
+        user.adPacks = [0, 0, 0, 0, 0, 0];
         user.lastAdDate = today;
     }
-    if (user.adsToday >= 30) return res.status(400).json({ error: 'Daily ad limit (30/30) reached' });
+    if (!Array.isArray(user.adPacks) || user.adPacks.length !== 6) {
+        user.adPacks = [0, 0, 0, 0, 0, 0];
+    }
+    const packIdx = Number(req.body?.packIndex);
+    if (!Number.isInteger(packIdx) || packIdx < 0 || packIdx >= 6) {
+        return res.status(400).json({ error: 'Invalid ad pack' });
+    }
+    if (user.adPacks[packIdx] >= 5 || user.adsToday >= 30) {
+        return res.status(400).json({ error: 'Ad pack limit reached' });
+    }
+    user.adPacks[packIdx] += 1;
     user.adsToday += 1;
     const bonus = user.adsToday === 30 ? 50 : 0;
     user.coins += 5 + bonus;
@@ -102,14 +138,35 @@ app.post('/api/buy-cue', (req, res) => {
     res.json({ user });
 });
 
+app.post('/api/spin', (req, res) => {
+    const user = authUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if ((user.spinTickets || 0) <= 0) return res.status(400).json({ error: 'No free spins left' });
+    user.spinTickets -= 1;
+    const r = Math.random();
+    let segIdx = 0;
+    let prize = 0;
+    if (r < 0.35) { segIdx = 0; prize = 0; }
+    else if (r < 0.65) { segIdx = 1; prize = 10; }
+    else if (r < 0.85) { segIdx = 2; prize = 25; }
+    else if (r < 0.95) { segIdx = 3; prize = 50; }
+    else { segIdx = 4; prize = 100; }
+    user.coins += prize;
+    db.saveDB();
+    res.json({ user, segIdx, prize });
+});
+
 app.post('/api/match-result', (req, res) => {
     const user = authUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    const { won, stake, prize } = req.body;
+    const { won, isBotMatch, stake } = req.body;
     if (won) {
-        user.coins += Number(prize) || 0;
+        user.coins += isBotMatch ? 25 : 0;
         user.wins += 1;
     } else {
+        if (isBotMatch) {
+            user.coins = Math.max(0, user.coins - (Number(stake) || 25));
+        }
         user.losses += 1;
     }
     db.saveDB();

@@ -20,9 +20,12 @@
         <!-- TAB 1: HOME -->
         <section id="tab-home" class="tab-view active">
             <div class="hero-card">
-                <div class="hero-greet">Hi, <span id="home-username">Player</span></div>
+                <div class="hero-user-row">
+                    <img id="home-avatar" class="home-avatar hidden" alt="avatar">
+                    <div class="hero-greet">Hi, <span id="home-username">Player</span></div>
+                </div>
                 <div class="hero-balance"><span id="home-coins">0</span> CR</div>
-                <div class="hero-usd">Coins are for in-game play only</div>
+                <div class="hero-usd">≈ $<span id="home-usd">0.00</span> USDT • Coins are for in-game play only</div>
                 <div class="hero-actions">
                     <button id="home-play-btn" class="hero-btn primary">Play PvP</button>
                     <button id="home-invite-btn" class="hero-btn secondary">Invite Friends</button>
@@ -102,14 +105,11 @@
         <section id="tab-game" class="tab-view">
             <div id="game-lobby" class="lobby-box">
                 <div class="logo">🎱 PVP ARENA</div>
-                <div class="stake-select-row">
-                    <span>Stake:</span>
-                    <select id="stake-select">
-                        <option value="25">25 CR (Win +25)</option>
-                        <option value="50">50 CR (Win +50)</option>
-                        <option value="75">75 CR (Win +75)</option>
-                        <option value="100">100 CR (Win +100)</option>
-                    </select>
+                <div class="stake-vertical-list" id="stake-list">
+                    <button class="stake-opt active" data-stake="25"><span>25 CR</span><b>Win +25 CR</b></button>
+                    <button class="stake-opt" data-stake="50"><span>50 CR</span><b>Win +50 CR</b></button>
+                    <button class="stake-opt" data-stake="75"><span>75 CR</span><b>Win +75 CR</b></button>
+                    <button class="stake-opt" data-stake="100"><span>100 CR</span><b>Win +100 CR</b></button>
                 </div>
                 <div id="lobby-status" class="status-box hidden">
                     <div class="spinner"></div>
@@ -218,6 +218,16 @@
                 <button id="rematch-btn" class="primary-btn">BACK TO LOBBY</button>
             </div>
         </div>
+        <div id="ad-modal" class="overlay hidden">
+            <div class="modal">
+                <div class="gold-tag" style="margin-bottom:8px;">SPONSORED AD</div>
+                <img id="ad-modal-img" src="" alt="Ad" style="width:100%;border-radius:10px;max-height:180px;object-fit:cover;margin-bottom:10px;" class="hidden">
+                <p id="ad-modal-text" class="subtitle" style="margin-bottom:12px;">Loading ad...</p>
+                <a id="ad-modal-link" href="#" target="_blank" class="primary-btn" style="display:block;text-decoration:none;margin-bottom:8px;">OPEN</a>
+                <button id="ad-modal-close" class="secondary-btn">CONTINUE</button>
+            </div>
+        </div>
+
         <div id="toast" class="hidden"></div>
     </div>
 
