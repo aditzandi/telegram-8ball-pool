@@ -46,6 +46,27 @@
                 <button id="claim-checkin-btn" class="primary-btn">Claim Daily</button>
             </div>
 
+            <div class="panel-card gold-header-card">
+                <div class="panel-header">
+                    <span>🎡 Lucky Spin</span>
+                    <span id="spin-tickets-label" class="gold-tag">0 Free Spins</span>
+                </div>
+                <div class="wheel-wrap">
+                    <div class="wheel-pointer">▼</div>
+                    <div id="spin-wheel" class="spin-wheel">
+                        <span class="w-lbl l0">0</span>
+                        <span class="w-lbl l1">10</span>
+                        <span class="w-lbl l2">25</span>
+                        <span class="w-lbl l3">50</span>
+                        <span class="w-lbl l4">100</span>
+                    </div>
+                </div>
+                <div class="spin-row">
+                    <div id="spin-result" class="spin-result-box">Win 1 match = 1 Free Spin!</div>
+                    <button id="lucky-spin-btn" class="ad-gold-btn">FREE SPIN</button>
+                </div>
+            </div>
+
             <div class="panel-card">
                 <div class="panel-header">
                     <span>🎱 Cue Shop</span>
@@ -169,14 +190,14 @@
                 <div class="hero-usd">Wins: <span id="stat-wins">0</span> • Losses: <span id="stat-losses">0</span></div>
             </div>
 
-            <div class="section-title">WITHDRAW CRYPTO (MIN 5,000 🪙)</div>
+            <div class="section-title">WITHDRAW CRYPTO (MIN 2,000 CR)</div>
             <div class="withdraw-box">
                 <select id="withdraw-network">
                     <option value="TON">TON (The Open Network)</option>
                     <option value="USDT_TRC20">USDT (TRC20 / TON)</option>
                 </select>
                 <input type="text" id="withdraw-address" placeholder="Wallet Address (UQ... / T...)">
-                <input type="number" id="withdraw-amount" placeholder="Amount (min 5000)" min="5000">
+                <input type="number" id="withdraw-amount" placeholder="Amount (min 2000)" min="2000">
                 <button id="withdraw-btn" class="primary-btn">WITHDRAW</button>
             </div>
         </section>

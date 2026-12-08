@@ -9,7 +9,7 @@ window.ProBot = {
         const dy = y2 - y1;
         const lenSq = dx * dx + dy * dy;
         if (lenSq < 1e-6) return true;
-        const clearance = ballRadius * 2.02;
+        const clearance = ballRadius * 1.98;
 
         for (const b of balls) {
             if (!b.active || ignoreIds.includes(b.id)) continue;
@@ -52,29 +52,30 @@ window.ProBot = {
                 const uy = dy / dist;
 
                 // Place cue ball directly behind target ball for a dead-straight shot
-                const placeDist = ballRadius * 5.5;
-                const cx = target.x + ux * placeDist;
-                const cy = target.y + uy * placeDist;
+                for (const mult of [3.8, 5.5, 7.2]) {
+                    const placeDist = ballRadius * mult;
+                    const cx = target.x + ux * placeDist;
+                    const cy = target.y + uy * placeDist;
 
-                if (
-                    cx < tableBounds.left + ballRadius * 1.5 ||
-                    cx > tableBounds.right - ballRadius * 1.5 ||
-                    cy < tableBounds.top + ballRadius * 1.5 ||
-                    cy > tableBounds.bottom - ballRadius * 1.5
-                ) {
-                    continue;
-                }
+                    if (
+                        cx < tableBounds.left + ballRadius * 1.4 ||
+                        cx > tableBounds.right - ballRadius * 1.4 ||
+                        cy < tableBounds.top + ballRadius * 1.4 ||
+                        cy > tableBounds.bottom - ballRadius * 1.4
+                    ) {
+                        continue;
+                    }
 
-                // Check no overlap with other balls
-                const overlaps = balls.some(
-                    (b) => b.active && b.id !== 0 && Math.hypot(b.x - cx, b.y - cy) < ballRadius * 2.2
-                );
-                if (overlaps) continue;
+                    const overlaps = balls.some(
+                        (b) => b.active && b.id !== 0 && Math.hypot(b.x - cx, b.y - cy) < ballRadius * 2.1
+                    );
+                    if (overlaps) continue;
 
-                const score = 1000 - dist;
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestPos = { x: cx, y: cy };
+                    const score = 1000 - dist;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestPos = { x: cx, y: cy };
+                    }
                 }
             }
         }
@@ -126,19 +127,23 @@ window.ProBot = {
 
                 // Cut angle alignment (1.0 = dead straight, 0 = 90 deg)
                 const alignment = cUx * pUx + cUy * pUy;
-                if (alignment < 0.15) continue; // Allow sharp pro cuts
+                if (alignment < 0.35) continue; // Only high-percentage pro shots
 
                 const path1Clear = this.isPathClear(cue.x, cue.y, ghostX, ghostY, balls, [0, target.id], ballRadius);
                 const path2Clear = this.isPathClear(target.x, target.y, pocket.x, pocket.y, balls, [0, target.id], ballRadius);
 
                 if (!path1Clear || !path2Clear) continue;
 
-                // Score: heavily favor straighter cuts and shorter distances
-                const score = alignment * 1200 - (cDist + pDist) * 0.25;
+                // Strongly favor easiest shots: close to pocket (hanger bonus) + short distance + straight cut
+                const isDeadStraight = alignment > 0.985;
+                const hangerBonus = pDist < 90 ? 300 : 0;
+                const score = alignment * 900 + hangerBonus - (cDist + pDist) * 0.85 - (isDeadStraight ? 40 : 0);
                 if (score > bestScore) {
                     bestScore = score;
                     const baseAngle = Math.atan2(cDy, cDx);
-                    const power = Math.min(90, Math.max(40, 35 + (cDist + pDist) * 0.07));
+                    const power = isDeadStraight
+                        ? Math.min(62, Math.max(36, 28 + (cDist + pDist) * 0.05))
+                        : Math.min(90, Math.max(40, 35 + (cDist + pDist) * 0.07));
                     bestShot = { angle: baseAngle, power };
                 }
             }
@@ -199,12 +204,12 @@ window.ProBot = {
                 const bx = cue.x + dx * t;
                 const by = cue.y + dy * t;
 
-                if (
-                    this.isPathClear(cue.x, cue.y, bx, by, balls, [0], ballRadius) &&
-                    this.isPathClear(bx, by, target.x, target.y, balls, [0, target.id], ballRadius)
-                ) {
-                    return { angle: Math.atan2(by - cue.y, bx - cue.x), power: 78 };
-                }
+                    if (
+                        this.isPathClear(cue.x, cue.y, bx, by, balls, [0], ballRadius) &&
+                        this.isPathClear(bx, by, target.x, target.y, balls, [0, target.id], ballRadius)
+                    ) {
+                        return { angle: Math.atan2(by - cue.y, bx - cue.x), power: 55 };
+                    }
             }
         }
 

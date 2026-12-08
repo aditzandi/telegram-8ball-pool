@@ -92,6 +92,7 @@
     let coins = 99999;
     let wins = Number(localStorage.getItem('pool_wins') ?? 0);
     let losses = Number(localStorage.getItem('pool_losses') ?? 0);
+    let spinTickets = Number(localStorage.getItem('pool_spin_tickets') ?? 1);
     let currentStake = 100;
     let currentPrize = 185;
 
@@ -124,6 +125,11 @@
         document.getElementById('profile-name').textContent = localPlayerName.toUpperCase();
         document.getElementById('stat-wins').textContent = wins;
         document.getElementById('stat-losses').textContent = losses;
+        localStorage.setItem('pool_spin_tickets', String(spinTickets));
+        const spinLbl = document.getElementById('spin-tickets-label');
+        const spinBtn = document.getElementById('lucky-spin-btn');
+        if (spinLbl) spinLbl.textContent = `${spinTickets} Free Spin${spinTickets === 1 ? '' : 's'}`;
+        if (spinBtn) spinBtn.disabled = spinTickets <= 0;
         renderCheckin();
         renderCueShop();
         renderAdsProgress();
@@ -253,6 +259,41 @@
 
     document.getElementById('home-withdraw-btn')?.addEventListener('click', () => switchTab('profile'));
     document.getElementById('home-invite-btn')?.addEventListener('click', () => switchTab('invite'));
+
+    // Free Lucky Spin (1 Win = 1 Free Spin, prizes: 0, 10, 25, 50, 100 CR)
+    let wheelAngle = 0;
+    document.getElementById('lucky-spin-btn')?.addEventListener('click', (e) => {
+        if (spinTickets <= 0) return alert('Win a match to earn a Free Spin!');
+        const btn = e.currentTarget;
+        const resultEl = document.getElementById('spin-result');
+        const wheel = document.getElementById('spin-wheel');
+        btn.disabled = true;
+        spinTickets -= 1;
+        syncEconomyUI();
+        if (resultEl) resultEl.textContent = 'Spinning... 🎡';
+
+        const r = Math.random();
+        // Segments: 0 (36deg), 10 (108deg), 25 (180deg), 50 (252deg), 100 (324deg)
+        let segIdx = 0;
+        let prize = 0;
+        if (r < 0.35) { segIdx = 0; prize = 0; }
+        else if (r < 0.65) { segIdx = 1; prize = 10; }
+        else if (r < 0.85) { segIdx = 2; prize = 25; }
+        else if (r < 0.95) { segIdx = 3; prize = 50; }
+        else { segIdx = 4; prize = 100; }
+
+        const targetStop = 360 - (segIdx * 72 + 36);
+        const currentMod = wheelAngle % 360;
+        wheelAngle += 1440 + ((targetStop - currentMod + 360) % 360);
+        if (wheel) wheel.style.transform = `rotate(${wheelAngle}deg)`;
+
+        setTimeout(() => {
+            coins += prize;
+            syncEconomyUI();
+            if (resultEl) resultEl.textContent = prize === 0 ? '0 CR — Better luck next time!' : `🎉 You won +${prize} CR!`;
+            haptic(prize >= 50 ? 'success' : 'light');
+        }, 3300);
+    });
     document.getElementById('claim-checkin-btn')?.addEventListener('click', () => {
         const today = new Date().toDateString();
         if (lastCheckinDate === today) return;
@@ -299,7 +340,7 @@
         const addr = document.getElementById('withdraw-address').value.trim();
         const amt = Number(document.getElementById('withdraw-amount').value);
         if (!addr) return alert('Masukkan alamat wallet!');
-        if (amt < 5000) return alert('Minimal withdraw 5,000 Coin!');
+        if (amt < 2000) return alert('Minimal withdraw 2,000 CR!');
         if (amt > coins) return alert('Saldo coin tidak cukup!');
         coins -= amt;
         syncEconomyUI();
@@ -982,8 +1023,15 @@
         }
 
         // Check foul
-        let foul = scratch || firstHitBallId === null;
-        if (!foul && myGroup) {
+        let foulReason = '';
+        let foul = false;
+        if (scratch) {
+            foul = true;
+            foulReason = 'Scratch';
+        } else if (firstHitBallId === null) {
+            foul = true;
+            foulReason = 'No ball hit';
+        } else if (myGroup) {
             const remainingGroup = balls.filter(
                 (b) => b.active && (myGroup === 'solids' ? b.id >= 1 && b.id <= 7 : b.id >= 9 && b.id <= 15)
             );
@@ -992,9 +1040,13 @@
                     myGroup === 'solids'
                         ? firstHitBallId >= 1 && firstHitBallId <= 7
                         : firstHitBallId >= 9 && firstHitBallId <= 15;
-                if (!hitCorrect) foul = true;
+                if (!hitCorrect) {
+                    foul = true;
+                    foulReason = 'Wrong ball hit first';
+                }
             } else if (firstHitBallId !== 8) {
                 foul = true;
+                foulReason = 'Must hit 8-ball';
             }
         }
 
@@ -1012,6 +1064,17 @@
 
         // Assign groups if open table and legal ball pocketed
         const legalPocketed = turnPocketed.filter((id) => id !== 0 && id !== 8);
+        const pocketedOwnBall = legalPocketed.some((id) => {
+            const g = playerGroups[currentTurn];
+            if (!g) return true;
+            return g === 'solids' ? id <= 7 : id >= 9;
+        });
+
+        // If player/bot legally pocketed their own group ball (e.g. last ball before 8-ball), let them keep their turn
+        if (pocketedOwnBall && !scratch) {
+            foul = false;
+        }
+
         if (!foul && !playerGroups[0] && legalPocketed.length > 0) {
             const firstId = legalPocketed[0];
             const group = firstId <= 7 ? 'solids' : 'stripes';
@@ -1025,7 +1088,7 @@
         if (foul) {
             currentTurn = 1 - currentTurn;
             ballInHand = true;
-            showToast('FOUL! Lawan mendapat Ball-in-Hand.');
+            showToast(`FOUL (${foulReason})! Ball-in-Hand.`);
             haptic('error');
         } else {
             const keptTurn = legalPocketed.some((id) => {
@@ -1064,13 +1127,32 @@
         }
 
         const shot = window.ProBot.chooseShot(balls, POCKETS, botGroup, BALL_R);
-        botAimAngle = shot.angle;
-        setTimeout(() => {
-            botAimAngle = null;
-            if (!gameOver && currentTurn !== myIndex && !isMoving) {
-                executeShot(shot.angle, shot.power, false);
+        // Smoothly sweep bot's cue stick toward target angle like a real player aiming
+        const startAngle = botAimAngle !== null ? botAimAngle : -Math.PI / 2;
+        let diff = shot.angle - startAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+
+        const sweepSteps = 18;
+        let step = 0;
+        const sweepTimer = setInterval(() => {
+            if (gameOver || currentTurn === myIndex || isMoving) {
+                clearInterval(sweepTimer);
+                botAimAngle = null;
+                return;
             }
-        }, 700);
+            step++;
+            botAimAngle = startAngle + diff * (step / sweepSteps);
+            if (step >= sweepSteps) {
+                clearInterval(sweepTimer);
+                setTimeout(() => {
+                    botAimAngle = null;
+                    if (!gameOver && currentTurn !== myIndex && !isMoving) {
+                        executeShot(shot.angle, shot.power, false);
+                    }
+                }, 280);
+            }
+        }, 30);
     }
 
     function endGame(winnerIndex, reason) {
@@ -1080,16 +1162,18 @@
         updateHUD();
 
         const iWon = winnerIndex === myIndex;
+        const winReward = isBotMatch ? 25 : currentPrize;
         if (iWon) {
-            coins += currentPrize;
+            coins += winReward;
             wins += 1;
+            spinTickets += 1;
         } else {
             losses += 1;
         }
         syncEconomyUI();
 
         document.getElementById('gameover-icon').textContent = iWon ? '🏆' : '💀';
-        document.getElementById('gameover-title').textContent = iWon ? `You Win +${currentPrize} 🪙!` : 'You Lose!';
+        document.getElementById('gameover-title').textContent = iWon ? `You Win +${winReward} 🪙!` : 'You Lose!';
         document.getElementById('gameover-reason').textContent = reason;
         gameoverOverlay.classList.remove('hidden');
         haptic(iWon ? 'success' : 'error');
@@ -1269,19 +1353,9 @@
         const cue = balls.find((b) => b.id === 0);
         if (!cue || !cue.active) return;
 
-        // Draw Pro Bot's cue stick & aim line when bot is aiming
+        // Draw Pro Bot's cue stick only (hide its AIM guideline from player)
         if (currentTurn !== myIndex) {
             if (isBotMatch && botAimAngle !== null) {
-                ctx.save();
-                ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
-                ctx.setLineDash([6, 6]);
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.moveTo(cue.x, cue.y);
-                ctx.lineTo(cue.x + Math.cos(botAimAngle) * 260, cue.y + Math.sin(botAimAngle) * 260);
-                ctx.stroke();
-                ctx.restore();
-
                 const cos = Math.cos(botAimAngle);
                 const sin = Math.sin(botAimAngle);
                 ctx.lineCap = 'round';
@@ -1464,14 +1538,15 @@
         ctx.stroke();
     }
 
-    function loop() {
-        stepPhysics();
+    function renderLoop() {
         drawTable();
         drawBalls();
         drawAiming();
-        requestAnimationFrame(loop);
+        requestAnimationFrame(renderLoop);
     }
 
     initRack();
-    loop();
+    // Run physics on setInterval so it never pauses when tab is minimized
+    setInterval(stepPhysics, 1000 / 60);
+    renderLoop();
 })();
