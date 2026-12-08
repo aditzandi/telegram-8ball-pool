@@ -11,6 +11,35 @@
         ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ')
         : `Player_${Math.floor(100 + Math.random() * 900)}`;
 
+    const myPhoto = (tgUser && tgUser.photo_url) || '';
+
+    function initialsOf(name) {
+        return (name || '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+    }
+
+    // Shows a profile photo; falls back to initials/emoji if missing or failed to load
+    function setAvatar(prefix, url, name, emoji) {
+        const img = document.getElementById(prefix + '-img');
+        const fb = document.getElementById(prefix + '-fb');
+        if (!img || !fb) return;
+        const showFallback = () => {
+            img.classList.add('hidden');
+            fb.textContent = emoji || initialsOf(name) || '🎱';
+            fb.classList.remove('hidden');
+        };
+        if (url) {
+            img.onerror = showFallback;
+            img.onload = () => {
+                img.classList.remove('hidden');
+                fb.classList.add('hidden');
+            };
+            img.referrerPolicy = 'no-referrer';
+            img.src = url;
+        } else {
+            showFallback();
+        }
+    }
+
     function haptic(type = 'light') {
         if (tg && tg.HapticFeedback) {
             if (type === 'success' || type === 'error') {
@@ -143,6 +172,7 @@
         }
         document.getElementById('profile-coins').textContent = coins.toLocaleString();
         document.getElementById('profile-name').textContent = localPlayerName.toUpperCase();
+        setAvatar('profile-avatar', myPhoto, localPlayerName);
         document.getElementById('stat-wins').textContent = wins;
         document.getElementById('stat-losses').textContent = losses;
         localStorage.setItem('pool_spin_tickets', String(spinTickets));
@@ -785,6 +815,8 @@
 
                 p1NameEl.textContent = localPlayerName;
                 p2NameEl.textContent = msg.opponent.name;
+                setAvatar('p1-avatar', myPhoto, localPlayerName);
+                setAvatar('p2-avatar', msg.opponent.isBot ? '' : msg.opponent.photo, msg.opponent.name, msg.opponent.isBot ? '🤖' : '');
 
                 initRack();
                 updateHUD();
@@ -827,10 +859,10 @@
         if (!ws || ws.readyState !== WebSocket.OPEN) {
             connectWS();
             ws.addEventListener('open', () => {
-                ws.send(JSON.stringify({ type: 'find_match', stake, player: { name: localPlayerName } }));
+                ws.send(JSON.stringify({ type: 'find_match', stake, initData: (tg && tg.initData) || '', player: { id: tgUser?.id || 'local_dev', name: localPlayerName, photo: myPhoto } }));
             }, { once: true });
         } else {
-            ws.send(JSON.stringify({ type: 'find_match', stake, player: { name: localPlayerName } }));
+            ws.send(JSON.stringify({ type: 'find_match', stake, initData: (tg && tg.initData) || '', player: { id: tgUser?.id || 'local_dev', name: localPlayerName, photo: myPhoto } }));
         }
 
         playBtn.classList.add('hidden');

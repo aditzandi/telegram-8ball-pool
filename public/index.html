@@ -124,7 +124,7 @@
                 <div id="hud">
                     <button id="exit-game-btn" title="Exit Match">✕</button>
                     <div class="player-card" id="p1-card">
-                        <div class="avatar">🎱</div>
+                        <div class="avatar" id="p1-avatar"><img id="p1-avatar-img" class="hidden" alt=""><span id="p1-avatar-fb">🎱</span></div>
                         <div class="player-info">
                             <div class="player-name" id="p1-name">You</div>
                             <div class="ball-group" id="p1-group">Open Table</div>
@@ -138,7 +138,7 @@
                             <div class="player-name" id="p2-name">Opponent</div>
                             <div class="ball-group" id="p2-group">Open Table</div>
                         </div>
-                        <div class="avatar">😎</div>
+                        <div class="avatar" id="p2-avatar"><img id="p2-avatar-img" class="hidden" alt=""><span id="p2-avatar-fb">😎</span></div>
                     </div>
                 </div>
 
@@ -186,7 +186,10 @@
         <!-- TAB 5: PROFILE -->
         <section id="tab-profile" class="tab-view">
             <div class="hero-card">
-                <div class="hero-greet" id="profile-name">PLAYER</div>
+                <div class="profile-head">
+                    <div class="avatar big" id="profile-avatar"><img id="profile-avatar-img" class="hidden" alt=""><span id="profile-avatar-fb">🎱</span></div>
+                    <div class="hero-greet" id="profile-name">PLAYER</div>
+                </div>
                 <div class="hero-balance">🪙 <span id="profile-coins">99,999</span></div>
                 <div class="hero-usd">Wins: <span id="stat-wins">0</span> • Losses: <span id="stat-losses">0</span></div>
             </div>

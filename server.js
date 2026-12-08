@@ -32,6 +32,13 @@ app.use('/api', (req, res, next) => {
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 
+// Only accept Telegram-hosted profile photos (blocks tracking/malicious URLs)
+function sanitizePhoto(url) {
+    if (typeof url !== 'string') return '';
+    const ok = /^https:\/\/(t\.me|[a-z0-9-]+\.(telegram-cdn\.org|cdn-telegram\.org|telesco\.pe))\/[^\s"'<>]{1,300}$/i;
+    return ok.test(url) ? url : '';
+}
+
 function authUser(req) {
     const initData = req.headers['x-telegram-init-data'] || req.body?.initData;
     if (BOT_TOKEN) {
@@ -203,7 +210,7 @@ function createRoom(p1, p2, stake) {
         prize,
         opponent: isBotMatch
             ? { id: 'pro_bot', name: 'Pro Bot (GM)', isBot: true }
-            : { id: p2.info.id, name: p2.info.name, isBot: false }
+            : { id: p2.info.id, name: p2.info.name, photo: p2.info.photo || '', isBot: false }
     }));
 
     if (p2) {
@@ -217,7 +224,7 @@ function createRoom(p1, p2, stake) {
             isBotMatch: false,
             stake,
             prize,
-            opponent: { id: p1.info.id, name: p1.info.name, isBot: false }
+            opponent: { id: p1.info.id, name: p1.info.name, photo: p1.info.photo || '', isBot: false }
         }));
     }
 }
@@ -241,9 +248,15 @@ wss.on('connection', (ws) => {
 
         if (msg.type === 'find_match') {
             if (msg.player) {
+                // Prefer Telegram-verified identity (name + photo) when BOT_TOKEN is set
+                const verified = BOT_TOKEN ? db.verifyTelegramInitData(msg.initData, BOT_TOKEN) : null;
+                const vName = verified
+                    ? [verified.first_name, verified.last_name].filter(Boolean).join(' ')
+                    : '';
                 client.info = {
-                    id: String(msg.player.id || client.info.id).slice(0, 32),
-                    name: String(msg.player.name || 'Player').slice(0, 20),
+                    id: String(verified ? verified.id : msg.player.id || client.info.id).slice(0, 32),
+                    name: String(vName || msg.player.name || 'Player').slice(0, 20),
+                    photo: sanitizePhoto(verified ? verified.photo_url : msg.player.photo),
                 };
             }
             const STAKES = [25, 50, 75, 100];
