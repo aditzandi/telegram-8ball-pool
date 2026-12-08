@@ -89,7 +89,8 @@
     const navBtns = document.querySelectorAll('.nav-btn');
     const tabViews = document.querySelectorAll('.tab-view');
 
-    let coins = Number(localStorage.getItem('pool_coins') ?? 0);
+    const isDevMode = new URLSearchParams(location.search).has('dev');
+    let coins = isDevMode ? 99999 : Number(localStorage.getItem('pool_coins') ?? 0);
     let wins = Number(localStorage.getItem('pool_wins') ?? 0);
     let losses = Number(localStorage.getItem('pool_losses') ?? 0);
     let spinTickets = Number(localStorage.getItem('pool_spin_tickets') ?? 1);
@@ -436,6 +437,7 @@
 
     let turnTimer = null;
     let turnTimeLeft = 25;
+    let consecutiveTimeouts = [0, 0];
     let botThinkTimer = null;
     let botSweepTimer = null;
     let botShootTimer = null;
@@ -470,6 +472,11 @@
             if (turnTimeLeft <= 0) {
                 stopTurnTimer();
                 // Time Foul!
+                consecutiveTimeouts[currentTurn] = (consecutiveTimeouts[currentTurn] || 0) + 1;
+                if (consecutiveTimeouts[currentTurn] >= 3) {
+                    endGame(1 - currentTurn, '3 consecutive timeouts!');
+                    return;
+                }
                 currentTurn = 1 - currentTurn;
                 ballInHand = true;
                 showToast('TIME OUT (FOUL)! Ball-in-Hand.');
@@ -477,7 +484,7 @@
                 updateHUD();
                 startTurnTimer();
                 if (isBotMatch && currentTurn !== myIndex && !gameOver) {
-                    setTimeout(runBotTurn, 900);
+                    botThinkTimer = setTimeout(runBotTurn, 900);
                 }
             }
         }, 1000);
@@ -644,8 +651,9 @@
 
                 isBotMatch = Boolean(msg.isBotMatch);
                 myIndex = msg.playerIndex;
-                currentStake = msg.stake || 100;
-                currentPrize = msg.prize || 200;
+                currentStake = msg.stake || 25;
+                currentPrize = currentStake * 2;
+                consecutiveTimeouts = [0, 0];
                 if (!isBotMatch) {
                     coins -= currentStake;
                     syncEconomyUI();
@@ -666,13 +674,13 @@
                 startTurnTimer();
                 showToast(
                     isBotMatch
-                        ? `Practice vs ${msg.opponent.name} (Win: +25 CR)`
+                        ? `Practice vs ${msg.opponent.name}`
                         : `Matched with ${msg.opponent.name}! Prize: ${currentPrize} CR`
                 );
             } else if (msg.type === 'emote') {
                 showChatBubble(p2NameEl.textContent, msg.text);
             } else if (msg.type === 'opponent_shot') {
-                executeShot(msg.angle, msg.power, false, msg.spin || null);
+                executeShot(msg.angle, msg.power, false, msg.spin || { x: 0, y: 0 }, msg.powerMult || 1.0);
             } else if (msg.type === 'opponent_ball_in_hand') {
                 const cue = balls.find((b) => b.id === 0);
                 if (cue) {
@@ -686,16 +694,17 @@
         };
 
         ws.onclose = () => {
-            if (!gameOver && lobbyOverlay.classList.contains('hidden')) {
-                showToast('Koneksi terputus.');
+            if (!gameOver) {
+                showToast('Connection lost.');
             }
         };
     }
 
     function startMatchmaking() {
-        const stake = Number(stakeSelect.value) || 100;
+        const stake = Number(stakeSelect.value) || 25;
         if (coins < stake) {
-            alert(`Coin tidak cukup! Butuh ${stake} 🪙. Tonton iklan di menu Task untuk dapat coin.`);
+            alert(`Not enough CR! Need ${stake} CR. Watch ads in Task to earn coins.`);
+            switchTab('task');
             return;
         }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -734,12 +743,14 @@
         cancelBtn.classList.add('hidden');
     });
 
-    function executeShot(angle, power, broadcast = true, remoteSpin = null) {
+    function executeShot(angle, power, broadcast = true, remoteSpin = null, remotePowerMult = null) {
         const cue = balls.find((b) => b.id === 0);
         if (!cue || !cue.active || isMoving || gameOver) return;
 
+        consecutiveTimeouts[currentTurn] = 0;
         const equipped = getEquippedCue();
-        const speed = ((power / 100) * 18 + 2.5) * equipped.powerMult;
+        const pMult = remotePowerMult !== null ? remotePowerMult : equipped.powerMult;
+        const speed = ((power / 100) * 18 + 2.5) * pMult;
         cue.vx = Math.cos(angle) * speed;
         cue.vy = Math.sin(angle) * speed;
 
@@ -757,7 +768,7 @@
         playSound('hit', 1.5);
 
         if (broadcast && !isBotMatch && ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'shot', angle, power, spin: usedSpin }));
+            ws.send(JSON.stringify({ type: 'shot', angle, power, spin: usedSpin, powerMult: pMult }));
         }
         updateHUD();
     }
@@ -1110,7 +1121,7 @@
         // Trigger Pro Bot turn if it's bot's turn
         if (isBotMatch && currentTurn !== myIndex && !gameOver) {
             const thinkDelay = 800 + Math.floor(Math.random() * 900);
-            setTimeout(runBotTurn, thinkDelay);
+            botThinkTimer = setTimeout(runBotTurn, thinkDelay);
         }
     }
 
@@ -1152,7 +1163,7 @@
                 botShootTimer = setTimeout(() => {
                     botAimAngle = null;
                     if (!gameOver && currentTurn !== myIndex && !isMoving) {
-                        executeShot(shot.angle, shot.power, false);
+                        executeShot(shot.angle, shot.power, false, { x: 0, y: 0 }, 1.0);
                     }
                 }, 280);
             }
@@ -1160,10 +1171,14 @@
     }
 
     function endGame(winnerIndex, reason) {
+        if (gameOver) return;
         gameOver = true;
         isMoving = false;
         stopTurnTimer();
         clearBotTimers();
+        if (!isBotMatch && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'match_end' }));
+        }
         updateHUD();
 
         const iWon = winnerIndex === myIndex;

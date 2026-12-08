@@ -18,13 +18,14 @@
     touch-action: manipulation;
 }
 
-body {
+html, body {
     background: var(--bg);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     height: 100dvh;
     width: 100vw;
     overflow: hidden;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 #app {
@@ -553,9 +554,10 @@ input[type="text"], input[type="number"], select {
     background: rgba(19, 28, 36, 0.95);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 22px;
-    margin: 6px 12px 10px;
+    margin: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
     padding: 5px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    flex-shrink: 0;
 }
 
 .nav-btn {

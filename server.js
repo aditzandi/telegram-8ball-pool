@@ -185,11 +185,13 @@ wss.on('connection', (ws) => {
         if (msg.type === 'find_match') {
             if (msg.player) {
                 client.info = {
-                    id: msg.player.id || client.info.id,
-                    name: msg.player.name || 'Player',
+                    id: String(msg.player.id || client.info.id).slice(0, 32),
+                    name: String(msg.player.name || 'Player').slice(0, 20),
                 };
             }
-            const stake = Number(msg.stake) || 100;
+            const STAKES = [25, 50, 75, 100];
+            const stake = Number(msg.stake);
+            if (!STAKES.includes(stake)) return;
             client.stake = stake;
 
             if (!waitingQueues.has(stake)) waitingQueues.set(stake, []);
@@ -230,6 +232,12 @@ wss.on('connection', (ws) => {
             if (queue) {
                 const idx = queue.indexOf(client);
                 if (idx !== -1) queue.splice(idx, 1);
+            }
+        } else if (msg.type === 'match_end') {
+            const room = rooms.get(client.roomId);
+            if (room) {
+                rooms.delete(client.roomId);
+                client.roomId = null;
             }
         } else if (msg.type === 'leave_match') {
             const room = rooms.get(client.roomId);
