@@ -131,9 +131,15 @@
         const usdEl = document.getElementById('home-usd');
         if (usdEl) usdEl.textContent = (coins * 0.0001).toFixed(2);
         const avatarEl = document.getElementById('home-avatar');
+        const fallbackEl = document.getElementById('home-avatar-fallback');
         if (avatarEl && tgUser?.photo_url) {
             avatarEl.src = tgUser.photo_url;
             avatarEl.classList.remove('hidden');
+            if (fallbackEl) fallbackEl.classList.add('hidden');
+        } else if (fallbackEl) {
+            const initials = localPlayerName.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '🎱';
+            fallbackEl.textContent = initials;
+            fallbackEl.classList.remove('hidden');
         }
         document.getElementById('profile-coins').textContent = coins.toLocaleString();
         document.getElementById('profile-name').textContent = localPlayerName.toUpperCase();
@@ -331,39 +337,41 @@
     document.getElementById('home-play-btn')?.addEventListener('click', () => switchTab('game'));
     document.getElementById('home-invite-btn')?.addEventListener('click', () => switchTab('invite'));
 
-    // Free Lucky Spin (server-authoritative /api/spin)
+    // Free Lucky Spin (server-authoritative /api/spin + Adexium Ad)
     let wheelAngle = 0;
-    document.getElementById('lucky-spin-btn')?.addEventListener('click', async (e) => {
+    document.getElementById('lucky-spin-btn')?.addEventListener('click', (e) => {
         if (spinTickets <= 0) return showToast('Win a match to earn a Free Spin!');
         const btn = e.currentTarget;
         const resultEl = document.getElementById('spin-result');
         const wheel = document.getElementById('spin-wheel');
         btn.disabled = true;
-        if (resultEl) resultEl.textContent = 'Spinning... 🎡';
 
-        try {
-            const data = await apiPost('/api/spin');
-            if (!data.user) {
+        showAdexiumAd(async () => {
+            if (resultEl) resultEl.textContent = 'Spinning... 🎡';
+            try {
+                const data = await apiPost('/api/spin');
+                if (!data.user) {
+                    btn.disabled = spinTickets <= 0;
+                    return showToast(data.error || 'Spin failed');
+                }
+                const segIdx = data.segIdx ?? 0;
+                const prize = data.prize ?? 0;
+                const targetStop = 360 - (segIdx * 72 + 36);
+                const currentMod = wheelAngle % 360;
+                wheelAngle += 1440 + ((targetStop - currentMod + 360) % 360);
+                if (wheel) wheel.style.transform = `rotate(${wheelAngle}deg)`;
+
+                setTimeout(() => {
+                    coins = data.user.coins;
+                    spinTickets = data.user.spinTickets;
+                    syncEconomyUI();
+                    if (resultEl) resultEl.textContent = prize === 0 ? '0 CR — Better luck next time!' : `🎉 You won +${prize} CR!`;
+                    haptic(prize >= 50 ? 'success' : 'light');
+                }, 3300);
+            } catch {
                 btn.disabled = spinTickets <= 0;
-                return showToast(data.error || 'Spin failed');
             }
-            const segIdx = data.segIdx ?? 0;
-            const prize = data.prize ?? 0;
-            const targetStop = 360 - (segIdx * 72 + 36);
-            const currentMod = wheelAngle % 360;
-            wheelAngle += 1440 + ((targetStop - currentMod + 360) % 360);
-            if (wheel) wheel.style.transform = `rotate(${wheelAngle}deg)`;
-
-            setTimeout(() => {
-                coins = data.user.coins;
-                spinTickets = data.user.spinTickets;
-                syncEconomyUI();
-                if (resultEl) resultEl.textContent = prize === 0 ? '0 CR — Better luck next time!' : `🎉 You won +${prize} CR!`;
-                haptic(prize >= 50 ? 'success' : 'light');
-            }, 3300);
-        } catch {
-            btn.disabled = spinTickets <= 0;
-        }
+        });
     });
     document.getElementById('claim-checkin-btn')?.addEventListener('click', () => {
         showAdexiumAd(async () => {
@@ -842,14 +850,16 @@
     });
 
     rematchBtn.addEventListener('click', () => {
-        gameoverOverlay.classList.add('hidden');
-        gameArena.classList.add('hidden');
-        gameLobby.classList.remove('hidden');
-        topBar.classList.remove('hidden');
-        bottomNav.classList.remove('hidden');
-        playBtn.classList.remove('hidden');
-        lobbyStatus.classList.add('hidden');
-        cancelBtn.classList.add('hidden');
+        showAdexiumAd(() => {
+            gameoverOverlay.classList.add('hidden');
+            gameArena.classList.add('hidden');
+            gameLobby.classList.remove('hidden');
+            topBar.classList.remove('hidden');
+            bottomNav.classList.remove('hidden');
+            playBtn.classList.remove('hidden');
+            lobbyStatus.classList.add('hidden');
+            cancelBtn.classList.add('hidden');
+        });
     });
 
     function executeShot(angle, power, broadcast = true, remoteSpin = null, remotePowerMult = null) {
