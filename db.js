@@ -46,7 +46,7 @@ function getOrCreateUser(id, name = 'Player') {
         store.users[uid] = {
             id: uid,
             name,
-            coins: 500,
+            coins: 0,
             wins: 0,
             losses: 0,
             ownedCues: ['classic'],

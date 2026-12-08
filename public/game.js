@@ -89,7 +89,7 @@
     const navBtns = document.querySelectorAll('.nav-btn');
     const tabViews = document.querySelectorAll('.tab-view');
 
-    let coins = Number(localStorage.getItem('pool_coins') ?? 500);
+    let coins = Number(localStorage.getItem('pool_coins') ?? 0);
     let wins = Number(localStorage.getItem('pool_wins') ?? 0);
     let losses = Number(localStorage.getItem('pool_losses') ?? 0);
     let spinTickets = Number(localStorage.getItem('pool_spin_tickets') ?? 1);
