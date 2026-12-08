@@ -11,6 +11,21 @@ const wss = new WebSocket.Server({ server });
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+const rateMap = new Map();
+app.use('/api', (req, res, next) => {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const entry = rateMap.get(ip) || { count: 0, resetAt: now + 60000 };
+    if (now > entry.resetAt) {
+        entry.count = 0;
+        entry.resetAt = now + 60000;
+    }
+    entry.count += 1;
+    rateMap.set(ip, entry);
+    if (entry.count > 120) return res.status(429).json({ error: 'Too many requests' });
+    next();
+});
+
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 
 function authUser(req) {
@@ -83,28 +98,6 @@ app.post('/api/buy-cue', (req, res) => {
     user.coins -= price;
     user.ownedCues.push(cueId);
     user.equippedCue = cueId;
-    db.saveDB();
-    res.json({ user });
-});
-
-app.post('/api/withdraw', (req, res) => {
-    const user = authUser(req);
-    if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    const { network, address, amount } = req.body;
-    const amt = Number(amount);
-    if (!address || amt < 5000 || amt > user.coins) {
-        return res.status(400).json({ error: 'Invalid withdraw request' });
-    }
-    user.coins -= amt;
-    db.store.withdrawals.push({
-        userId: user.id,
-        network,
-        address,
-        amount: amt,
-        usd: +(amt * 0.0001).toFixed(2),
-        createdAt: new Date().toISOString(),
-        status: 'pending',
-    });
     db.saveDB();
     res.json({ user });
 });
@@ -238,12 +231,25 @@ wss.on('connection', (ws) => {
                 const idx = queue.indexOf(client);
                 if (idx !== -1) queue.splice(idx, 1);
             }
+        } else if (msg.type === 'leave_match') {
+            const room = rooms.get(client.roomId);
+            if (room) {
+                if (!room.isBotMatch) {
+                    const other = room.players[1 - client.playerIndex];
+                    if (other && other.ws.readyState === WebSocket.OPEN) {
+                        other.ws.send(JSON.stringify({ type: 'opponent_disconnected' }));
+                    }
+                }
+                rooms.delete(client.roomId);
+                client.roomId = null;
+            }
         } else if (['shot', 'ball_in_hand', 'emote'].includes(msg.type)) {
             const room = rooms.get(client.roomId);
-            if (!room) return;
+            if (!room || room.isBotMatch) return;
             const other = room.players[1 - client.playerIndex];
             if (other && other.ws.readyState === WebSocket.OPEN) {
-                other.ws.send(JSON.stringify({ ...msg, fromPlayer: client.playerIndex }));
+                const outType = msg.type === 'shot' ? 'opponent_shot' : msg.type === 'ball_in_hand' ? 'opponent_ball_in_hand' : 'emote';
+                other.ws.send(JSON.stringify({ ...msg, type: outType, fromPlayer: client.playerIndex }));
             }
         }
     });

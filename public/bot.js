@@ -81,23 +81,30 @@ window.ProBot = {
         }
 
         if (bestPos) return bestPos;
+        // Safe non-overlapping fallback
+        for (let y = tableBounds.bottom - ballRadius * 3; y > tableBounds.top + ballRadius * 3; y -= ballRadius * 2.5) {
+            for (let x = tableBounds.left + ballRadius * 3; x < tableBounds.right - ballRadius * 3; x += ballRadius * 2.5) {
+                const overlaps = balls.some((b) => b.active && b.id !== 0 && Math.hypot(b.x - x, b.y - y) < ballRadius * 2.2);
+                if (!overlaps) return { x, y };
+            }
+        }
         return {
-            x: tableBounds.left + (tableBounds.right - tableBounds.left) * 0.25,
-            y: (tableBounds.top + tableBounds.bottom) / 2,
+            x: (tableBounds.left + tableBounds.right) / 2,
+            y: tableBounds.top + (tableBounds.bottom - tableBounds.top) * 0.75,
         };
     },
 
-    chooseShot(balls, pockets, botGroup, ballRadius) {
+    chooseShot(balls, pockets, botGroup, ballRadius, tableBounds, isBreakShot = false) {
         const cue = balls.find((b) => b.id === 0);
         if (!cue || !cue.active) return { angle: 0, power: 50 };
 
         const targets = this.getLegalTargets(balls, botGroup);
         if (targets.length === 0) return { angle: 0, power: 50 };
 
-        // Pro Break Shot: full power into the rack
-        if (balls.filter((b) => b.active).length === 16) {
+        // Pro Break Shot: only when isBreakShot flag is true
+        if (isBreakShot) {
             const headBall = targets.reduce((a, b) => (b.y > a.y ? b : a), targets[0]);
-            return { angle: Math.atan2(headBall.y - cue.y, headBall.x - cue.x), power: 98 };
+            return { angle: Math.atan2(headBall.y - cue.y, headBall.x - cue.x), power: 95 };
         }
 
         let bestShot = null;
@@ -134,17 +141,26 @@ window.ProBot = {
 
                 if (!path1Clear || !path2Clear) continue;
 
-                // Strongly favor easiest shots: close to pocket (hanger bonus) + short distance + straight cut
+                // Physics-based power from distance (FRICTION = 0.988)
+                const totalDist = cDist + pDist;
+                const reqSpeed = Math.min(18, Math.max(5.5, totalDist * 0.015 + 4.5));
+                const power = Math.min(88, Math.max(25, ((reqSpeed - 2.5) / 18) * 100));
+
+                // Check if cue ball's post-impact follow/tangent heads toward any pocket
                 const isDeadStraight = alignment > 0.985;
+                const cueScratchRisk = pockets.some((pk) => {
+                    const pkDx = pk.x - ghostX;
+                    const pkDy = pk.y - ghostY;
+                    const pkDist = Math.hypot(pkDx, pkDy) || 1;
+                    return (cUx * (pkDx / pkDist) + cUy * (pkDy / pkDist)) > 0.96 && pkDist < 220;
+                });
+
                 const hangerBonus = pDist < 90 ? 300 : 0;
-                const score = alignment * 900 + hangerBonus - (cDist + pDist) * 0.85 - (isDeadStraight ? 40 : 0);
+                const score = alignment * 900 + hangerBonus - totalDist * 0.85 - (cueScratchRisk ? 250 : 0) - (isDeadStraight ? 40 : 0);
                 if (score > bestScore) {
                     bestScore = score;
                     const baseAngle = Math.atan2(cDy, cDx);
-                    const power = isDeadStraight
-                        ? Math.min(62, Math.max(36, 28 + (cDist + pDist) * 0.05))
-                        : Math.min(90, Math.max(40, 35 + (cDist + pDist) * 0.07));
-                    bestShot = { angle: baseAngle, power };
+                    bestShot = { angle: baseAngle, power: cueScratchRisk ? Math.min(power, 45) : power };
                 }
             }
         }
@@ -179,8 +195,15 @@ window.ProBot = {
             }
         }
 
-        // Snookered / Blocked: try 1-cushion kick/bank shot by mirroring ghost balls across the 4 rails
-        const bounds = { left: 32 + ballRadius, right: 400 - 32 - ballRadius, top: 32 + ballRadius, bottom: 740 - 32 - ballRadius };
+        // Snookered / Blocked: try 1-cushion kick/bank shot by mirroring target across the 4 rails
+        const bounds = tableBounds
+            ? {
+                left: tableBounds.left + ballRadius,
+                right: tableBounds.right - ballRadius,
+                top: tableBounds.top + ballRadius,
+                bottom: tableBounds.bottom - ballRadius,
+            }
+            : { left: 32 + ballRadius, right: 400 - 32 - ballRadius, top: 32 + ballRadius, bottom: 740 - 32 - ballRadius };
         const mirrors = [
             (x, y) => ({ x: 2 * bounds.left - x, y, rail: 'left' }),
             (x, y) => ({ x: 2 * bounds.right - x, y, rail: 'right' }),
@@ -213,10 +236,11 @@ window.ProBot = {
             }
         }
 
-        // Last resort safety shot: tap closest legal target ball softly so we don't leave an open table
+        // Last resort safety shot: only pick a target with a clear path so bot doesn't foul
         let closest = targets[0];
         let minDist = Infinity;
         for (const t of targets) {
+            if (!this.isPathClear(cue.x, cue.y, t.x, t.y, balls, [0, t.id], ballRadius)) continue;
             const d = Math.hypot(t.x - cue.x, t.y - cue.y);
             if (d < minDist) {
                 minDist = d;
@@ -225,7 +249,7 @@ window.ProBot = {
         }
         return {
             angle: Math.atan2(closest.y - cue.y, closest.x - cue.x),
-            power: 38,
+            power: 36,
         };
     },
 };

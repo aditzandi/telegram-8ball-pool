@@ -4,12 +4,12 @@ const crypto = require('crypto');
 
 const DB_PATH = path.join(__dirname, 'db.json');
 
-let store = { users: {}, withdrawals: [] };
+let store = { users: {} };
 if (fs.existsSync(DB_PATH)) {
     try {
         store = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
     } catch {
-        store = { users: {}, withdrawals: [] };
+        store = { users: {} };
     }
 }
 
@@ -28,9 +28,11 @@ function verifyTelegramInitData(initData, botToken) {
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([k, v]) => `${k}=${v}`)
             .join('\n');
-        const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
-        const calcHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
-        if (calcHash !== hash) return null;
+        const calcHash = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+        const finalHash = crypto.createHmac('sha256', calcHash).update(dataCheckString).digest('hex');
+        if (finalHash !== hash) return null;
+        const authDate = Number(params.get('auth_date') || 0);
+        if (!authDate || Math.floor(Date.now() / 1000) - authDate > 86400) return null;
         const userStr = params.get('user');
         return userStr ? JSON.parse(userStr) : null;
     } catch {
@@ -44,7 +46,7 @@ function getOrCreateUser(id, name = 'Player') {
         store.users[uid] = {
             id: uid,
             name,
-            coins: 99999, // Test balance; set to 100 for production
+            coins: 500,
             wins: 0,
             losses: 0,
             ownedCues: ['classic'],

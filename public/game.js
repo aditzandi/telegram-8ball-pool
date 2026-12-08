@@ -89,7 +89,7 @@
     const navBtns = document.querySelectorAll('.nav-btn');
     const tabViews = document.querySelectorAll('.tab-view');
 
-    let coins = 99999;
+    let coins = Number(localStorage.getItem('pool_coins') ?? 500);
     let wins = Number(localStorage.getItem('pool_wins') ?? 0);
     let losses = Number(localStorage.getItem('pool_losses') ?? 0);
     let spinTickets = Number(localStorage.getItem('pool_spin_tickets') ?? 1);
@@ -120,7 +120,6 @@
         document.getElementById('coin-balance').textContent = coins.toLocaleString();
         document.getElementById('home-coins').textContent = coins.toLocaleString();
         document.getElementById('home-username').textContent = localPlayerName;
-        document.getElementById('home-usd').textContent = (coins * 0.0001).toFixed(2);
         document.getElementById('profile-coins').textContent = coins.toLocaleString();
         document.getElementById('profile-name').textContent = localPlayerName.toUpperCase();
         document.getElementById('stat-wins').textContent = wins;
@@ -150,10 +149,14 @@
             for (const row of data.leaderboard) {
                 const el = document.createElement('div');
                 el.className = 'cue-item';
-                el.innerHTML = `
-                    <div class="cue-name">#${row.rank} ${row.name}</div>
-                    <div class="cue-stats">${row.wins} Wins • 🪙 ${row.coins.toLocaleString()}</div>
-                `;
+                const nameEl = document.createElement('div');
+                nameEl.className = 'cue-name';
+                nameEl.textContent = `#${row.rank} ${row.name}`;
+                const statsEl = document.createElement('div');
+                statsEl.className = 'cue-stats';
+                statsEl.textContent = `${row.wins} Wins • ${row.coins.toLocaleString()} CR`;
+                el.appendChild(nameEl);
+                el.appendChild(statsEl);
                 list.appendChild(el);
             }
         } catch {}
@@ -257,7 +260,7 @@
         }
     }
 
-    document.getElementById('home-withdraw-btn')?.addEventListener('click', () => switchTab('profile'));
+    document.getElementById('home-play-btn')?.addEventListener('click', () => switchTab('game'));
     document.getElementById('home-invite-btn')?.addEventListener('click', () => switchTab('invite'));
 
     // Free Lucky Spin (1 Win = 1 Free Spin, prizes: 0, 10, 25, 50, 100 CR)
@@ -334,18 +337,6 @@
         input.select();
         navigator.clipboard?.writeText(input.value);
         alert('Link referral disalin!');
-    });
-
-    document.getElementById('withdraw-btn').addEventListener('click', () => {
-        const addr = document.getElementById('withdraw-address').value.trim();
-        const amt = Number(document.getElementById('withdraw-amount').value);
-        if (!addr) return alert('Masukkan alamat wallet!');
-        if (amt < 2000) return alert('Minimal withdraw 2,000 CR!');
-        if (amt > coins) return alert('Saldo coin tidak cukup!');
-        coins -= amt;
-        syncEconomyUI();
-        haptic('success');
-        alert(`Permintaan withdraw ${amt} Coin ($${(amt * 0.0001).toFixed(2)}) ke ${addr} berhasil diajukan!`);
     });
 
     syncEconomyUI();
@@ -445,6 +436,19 @@
 
     let turnTimer = null;
     let turnTimeLeft = 25;
+    let botThinkTimer = null;
+    let botSweepTimer = null;
+    let botShootTimer = null;
+
+    function clearBotTimers() {
+        clearTimeout(botThinkTimer);
+        clearInterval(botSweepTimer);
+        clearTimeout(botShootTimer);
+        botThinkTimer = null;
+        botSweepTimer = null;
+        botShootTimer = null;
+        botAimAngle = null;
+    }
 
     function stopTurnTimer() {
         clearInterval(turnTimer);
@@ -521,7 +525,14 @@
 
     document.getElementById('exit-game-btn')?.addEventListener('click', () => {
         stopTurnTimer();
-        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+        clearBotTimers();
+        if (!gameOver) {
+            losses += 1;
+            syncEconomyUI();
+        }
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'leave_match' }));
+        }
         gameOver = true;
         gameArena.classList.add('hidden');
         gameLobby.classList.remove('hidden');
@@ -532,6 +543,8 @@
         cancelBtn.classList.add('hidden');
     });
     function showToast(msg, duration = 2200) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
         toastEl.classList.remove('hidden');
         clearTimeout(toastEl._timer);
         toastEl._timer = setTimeout(() => toastEl.classList.add('hidden'), duration);
@@ -586,13 +599,7 @@
         p1GroupEl.textContent = myGroup ? (myGroup === 'solids' ? '● Solids (1-7)' : '◐ Stripes (9-15)') : 'Open Table';
         p2GroupEl.textContent = oppGroup ? (oppGroup === 'solids' ? '● Solids (1-7)' : '◐ Stripes (9-15)') : 'Open Table';
 
-        turnIndicator.textContent = gameOver
-            ? 'SELESAI'
-            : isMyTurn
-                ? 'GILIRANMU'
-                : isBotMatch
-                    ? 'PRO BOT...'
-                    : 'GILIRAN LAWAN';
+        updateTurnLabel();
 
         const canAct = isMyTurn && !isMoving;
         powerSlider.disabled = !canAct;
@@ -638,9 +645,11 @@
                 isBotMatch = Boolean(msg.isBotMatch);
                 myIndex = msg.playerIndex;
                 currentStake = msg.stake || 100;
-                currentPrize = msg.prize || 185;
-                coins -= currentStake;
-                syncEconomyUI();
+                currentPrize = msg.prize || 200;
+                if (!isBotMatch) {
+                    coins -= currentStake;
+                    syncEconomyUI();
+                }
 
                 currentTurn = 0;
                 playerGroups = [null, null];
@@ -655,7 +664,11 @@
                 initRack();
                 updateHUD();
                 startTurnTimer();
-                showToast(`Lawan ditemukan: ${msg.opponent.name}! Hadiah: ${currentPrize} 🪙`);
+                showToast(
+                    isBotMatch
+                        ? `Practice vs ${msg.opponent.name} (Win: +25 CR)`
+                        : `Matched with ${msg.opponent.name}! Prize: ${currentPrize} CR`
+                );
             } else if (msg.type === 'emote') {
                 showChatBubble(p2NameEl.textContent, msg.text);
             } else if (msg.type === 'opponent_shot') {
@@ -1064,16 +1077,6 @@
 
         // Assign groups if open table and legal ball pocketed
         const legalPocketed = turnPocketed.filter((id) => id !== 0 && id !== 8);
-        const pocketedOwnBall = legalPocketed.some((id) => {
-            const g = playerGroups[currentTurn];
-            if (!g) return true;
-            return g === 'solids' ? id <= 7 : id >= 9;
-        });
-
-        // If player/bot legally pocketed their own group ball (e.g. last ball before 8-ball), let them keep their turn
-        if (pocketedOwnBall && !scratch) {
-            foul = false;
-        }
 
         if (!foul && !playerGroups[0] && legalPocketed.length > 0) {
             const firstId = legalPocketed[0];
@@ -1126,7 +1129,7 @@
             ballInHand = false;
         }
 
-        const shot = window.ProBot.chooseShot(balls, POCKETS, botGroup, BALL_R);
+        const shot = window.ProBot.chooseShot(balls, POCKETS, botGroup, BALL_R, TABLE_BOUNDS, isBreakShot);
         // Smoothly sweep bot's cue stick toward target angle like a real player aiming
         const startAngle = botAimAngle !== null ? botAimAngle : -Math.PI / 2;
         let diff = shot.angle - startAngle;
@@ -1135,17 +1138,18 @@
 
         const sweepSteps = 18;
         let step = 0;
-        const sweepTimer = setInterval(() => {
+        clearBotTimers();
+        botSweepTimer = setInterval(() => {
             if (gameOver || currentTurn === myIndex || isMoving) {
-                clearInterval(sweepTimer);
-                botAimAngle = null;
+                clearBotTimers();
                 return;
             }
             step++;
             botAimAngle = startAngle + diff * (step / sweepSteps);
             if (step >= sweepSteps) {
-                clearInterval(sweepTimer);
-                setTimeout(() => {
+                clearInterval(botSweepTimer);
+                botSweepTimer = null;
+                botShootTimer = setTimeout(() => {
                     botAimAngle = null;
                     if (!gameOver && currentTurn !== myIndex && !isMoving) {
                         executeShot(shot.angle, shot.power, false);
@@ -1159,6 +1163,7 @@
         gameOver = true;
         isMoving = false;
         stopTurnTimer();
+        clearBotTimers();
         updateHUD();
 
         const iWon = winnerIndex === myIndex;
@@ -1166,7 +1171,7 @@
         if (iWon) {
             coins += winReward;
             wins += 1;
-            spinTickets += 1;
+            if (!isBotMatch) spinTickets += 1;
         } else {
             losses += 1;
         }
